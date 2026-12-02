@@ -1,0 +1,28 @@
+name: Testes Python
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar codigo do repositorio
+        uses: actions/checkout@v3
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+        
+      - name: Instalar Poetry
+        run: python -m pip install poetry
+      
+      - name: Instalar Dependencias
+        run: poetry install --no-root --no-interaction
+      
+      - name: Executar Testes
+        run: poetry run pytest

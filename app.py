@@ -4,10 +4,20 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from typing import Optional
 import secrets
 import os
+import redis
+from tasks import (calcular_fatorial as tarefa_fatorial,calcular_soma as tarefa_soma)
+import json
+from fastapi import BackgroundTasks
+from celery.result import AsyncResult
+from celery_app import celery_app
+from kafka_producer import enviar_evento
+from dotenv import load_dotenv
+
 from sqlalchemy import create_engine, Column, Integer, String, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 
+load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 print("BANCO:", os.path.abspath("tarefas.db"))
 
@@ -21,7 +31,15 @@ usuario = os.getenv("usuario")
 senha_usuario = os.getenv("senha")
 
 security = HTTPBasic()
+REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
+REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 
+redis_client = redis.Redis(
+    host=REDIS_HOST,
+    port=REDIS_PORT,
+    db=0,
+    decode_responses=True
+)
 class TarefaDB(Base):
     __tablename__ = "Tarefas"
     id = Column(Integer, primary_key=True, index=True)
@@ -49,6 +67,10 @@ def autenticar_usuario(credentials:HTTPBasicCredentials = Depends(security)):
     if not (is_username_correct and is_password_correct):
         raise HTTPException(status_code=401,detail="Usuario ou senha incoreta",headers={"WWW-Authenticate":"Basic"})
 
+@app.get("/login")
+def login(credentials: HTTPBasicCredentials = Depends(autenticar_usuario)):
+    return {"message": "Autenticacao realizada com sucesso!"}
+
 @app.get("/tarefa")
 def get_tarefa(page: int = 1,size: int = 5,order_by: Optional[str] = None,db: Session = Depends(sessao_db),credentials: HTTPBasicCredentials = Depends(autenticar_usuario)):
     if page < 1 or size < 1:
@@ -73,7 +95,43 @@ def get_tarefa(page: int = 1,size: int = 5,order_by: Optional[str] = None,db: Se
     total_tarefas = db.query(TarefaDB).count()
 
     return {"tarefas": tarefas,"total": total_tarefas}
+@app.get("/tarefas/recentes")
+def listar_tarefas_recentes():
+    ids = redis_client.lrange("tarefas_ids", 0, -1)
+    tarefas = []
 
+    for task_id in ids:
+        resultado = AsyncResult(task_id, app=celery_app)
+        tarefas.append({
+            "task_id": task_id,
+            "status": resultado.status,
+            "resultado": resultado.result if resultado.successful() else None
+        })
+    return {"tarefas":tarefas}
+
+@app.post("/calcular/soma")
+def disparar_soma(a: int, b: int):
+    tarefa = tarefa_soma.delay(a, b)
+
+    redis_client.lpush("tarefas_ids", tarefa.id)
+    redis_client.ltrim("tarefas_ids", 0, 49)
+
+    return {
+        "task_id": tarefa.id,
+        "message": "Tarefa de soma enviada para execucao!"
+    }
+
+
+@app.post("/calcular/fatorial")
+def disparar_fatorial(a: int):
+    tarefa = tarefa_fatorial.delay(a)
+
+    redis_client.lpush("tarefas_ids", tarefa.id)
+    redis_client.ltrim("tarefas_ids", 0, 49)
+
+    return {
+        "task_id": tarefa.id,
+        "message": "Tarefa de fatorial enviada para execucao!"}
 
 @app.post("/adiciona")
 def post_tarefa(tarefa:Tarefa,db:Session = Depends(sessao_db),credentials:HTTPBasicCredentials = Depends(autenticar_usuario)):
@@ -84,6 +142,9 @@ def post_tarefa(tarefa:Tarefa,db:Session = Depends(sessao_db),credentials:HTTPBa
     db.add(db_tarefa)
     db.commit()
     db.refresh(db_tarefa)
+    enviar_evento("tarefas_eventos",{
+        "acao":"criar", "tarefa":tarefa.dict()
+    })
     return db_tarefa
 
 @app.put("/atualiza/{tarefa}")

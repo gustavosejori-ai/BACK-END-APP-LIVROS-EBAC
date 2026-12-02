@@ -1,0 +1,26 @@
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: tarefas-api
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: tarefas-api
+
+  template:
+    metadata:
+      labels:
+        app: tarefas-api
+
+    spec:
+      containers:
+        - name: tarefas-api
+          image: localhost/tarefas-api:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
