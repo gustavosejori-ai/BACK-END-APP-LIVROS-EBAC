@@ -11,6 +11,8 @@ jobs:
 
     env:
       DATABASE_URL:  "sqlite:///./tarefas.db"
+      usuario: "gustavo@gmail.com"
+      senha: "1234"
 
     steps:
       - name: Baixar codigo do repositorio
