@@ -9,6 +9,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    env:
+      DATABASE_URL:  "sqlite:///./tarefas.db"
+
     steps:
       - name: Baixar codigo do repositorio
         uses: actions/checkout@v3
